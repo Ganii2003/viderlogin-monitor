@@ -2,8 +2,8 @@ name: Login monitor
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
-  workflow_dispatch:
+    - cron: "*/10 * * * *"   # every 10 minutes (GitHub may start it a few minutes late)
+  workflow_dispatch:          # adds a "Run workflow" button for manual testing
 
 jobs:
   check:
@@ -27,6 +27,10 @@ jobs:
           APP_USER: ${{ secrets.APP_USER }}
           APP_PASS: ${{ secrets.APP_PASS }}
           DASHBOARD_SELECTOR: ${{ secrets.DASHBOARD_SELECTOR }}
+          TASKBOARD_URL: ${{ secrets.TASKBOARD_URL }}
+          TASKBOARD_SELECTOR: ${{ secrets.TASKBOARD_SELECTOR }}
+          WA_PHONE: ${{ secrets.WA_PHONE }}
+          WA_APIKEY: ${{ secrets.WA_APIKEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           SLOW_THRESHOLD: "5"
