@@ -1,14 +1,25 @@
 name: Login monitor
 
+# Runs a check at every 10-minute mark (xx:00, xx:10, xx:20 ...).
+# One job stays alive for ~5h45m doing checks, then starts the next job itself.
+# The hourly schedule is only a backup in case the chain ever stops.
 on:
+  workflow_dispatch:
   schedule:
-    - cron: "*/10 * * * *"   # every 10 minutes (GitHub may start it a few minutes late)
-  workflow_dispatch:          # adds a "Run workflow" button for manual testing
+    - cron: "17 * * * *"
+
+concurrency:
+  group: atom-monitor
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
@@ -21,7 +32,7 @@ jobs:
           pip install playwright requests
           python -m playwright install --with-deps chromium
 
-      - name: Run check
+      - name: Check every 10 minutes
         env:
           APP_URL: ${{ secrets.APP_URL }}
           APP_USER: ${{ secrets.APP_USER }}
@@ -35,4 +46,19 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           SLOW_THRESHOLD: "5"
           ALERT_ONLY: "0"
-        run: python login_monitor.py
+        run: |
+          END=$(( $(date +%s) + 345*60 ))          # keep checking for 5h45m
+          # wait for the next 10-minute mark, then check, repeat
+          while true; do
+            NOW=$(date +%s)
+            NEXT=$(( (NOW / 600 + 1) * 600 ))
+            [ "$NEXT" -ge "$END" ] && break
+            sleep $(( NEXT - NOW ))
+            python login_monitor.py || echo "check failed"
+          done
+
+      - name: Start the next round
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run monitor.yml --ref main --repo ${{ github.repository }}
