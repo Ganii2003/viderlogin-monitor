@@ -152,6 +152,11 @@ def measure() -> dict:
                 result["taskboard"] = time.perf_counter() - t2
         except PWTimeout as e:
             result["error"] = "Timeout: " + str(e).splitlines()[0][:150]
+            try:  # debug info for the GitHub log
+                print("DEBUG url:", page.url)
+                print("DEBUG text:", page.inner_text("body")[:600].replace("\n", " | "))
+            except Exception:  # noqa: BLE001
+                pass
         except Exception as e:  # noqa: BLE001
             result["error"] = f"{type(e).__name__}: {str(e)[:150]}"
         finally:
