@@ -22,6 +22,8 @@ SETUP
     USER_SELECTOR      CSS selector of the username box   (default: input[type=email], input[name=username])
     PASS_SELECTOR      CSS selector of the password box   (default: input[type=password])
     LOGIN_BTN_SELECTOR CSS selector of the login button   (default: button[type=submit])
+    TASKBOARD_URL      taskboard page, full URL or path (e.g. /tasks)        (optional)
+    TASKBOARD_SELECTOR element visible once the taskboard has loaded         (optional)
     DASHBOARD_SELECTOR CSS selector of something that only appears when the
                        dashboard has really loaded (a chart, table, widget)
     WA_PHONE           WhatsApp number with country code, e.g. +919876543210  (CallMeBot)
@@ -39,6 +41,7 @@ SCHEDULE (every 10 min, Linux cron):
 import csv
 import os
 import time
+from urllib.parse import urljoin
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -68,6 +71,8 @@ USER_SEL = env("USER_SELECTOR", "input[type=email], input[name=username], input[
 PASS_SEL = env("PASS_SELECTOR", "input[type=password]")
 BTN_SEL = env("LOGIN_BTN_SELECTOR", "button[type=submit]")
 DASH_SEL = env("DASHBOARD_SELECTOR", "main")
+TASK_URL = env("TASKBOARD_URL")            # full URL or path, e.g. /tasks
+TASK_SEL = env("TASKBOARD_SELECTOR")       # element visible once the taskboard has loaded
 TG_TOKEN = env("TG_BOT_TOKEN")
 TG_CHAT = env("TG_CHAT_ID")
 SLOW = float(env("SLOW_THRESHOLD", "5"))
@@ -117,7 +122,7 @@ def notify(text: str) -> None:
 
 
 def measure() -> dict:
-    result = {"login": None, "dashboard": None, "error": None}
+    result = {"login": None, "dashboard": None, "taskboard": None, "error": None}
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_context().new_page()
@@ -137,6 +142,14 @@ def measure() -> dict:
             # Dashboard is "loaded" when the key element is visible.
             page.wait_for_selector(DASH_SEL, state="visible", timeout=TIMEOUT_MS)
             result["dashboard"] = time.perf_counter() - t1
+
+            # Taskboard: open it and wait for its key element.
+            if TASK_URL and TASK_SEL:
+                url = urljoin(APP_URL, TASK_URL)
+                t2 = time.perf_counter()
+                page.goto(url, timeout=TIMEOUT_MS, wait_until="commit")
+                page.wait_for_selector(TASK_SEL, state="visible", timeout=TIMEOUT_MS)
+                result["taskboard"] = time.perf_counter() - t2
         except PWTimeout as e:
             result["error"] = "Timeout: " + str(e).splitlines()[0][:150]
         except Exception as e:  # noqa: BLE001
@@ -148,12 +161,12 @@ def measure() -> dict:
 
 def log_csv(now: str, r: dict) -> None:
     new = not os.path.exists("monitor_results.csv")
+    rnd = lambda v: "" if v is None else round(v, 2)
     with open("monitor_results.csv", "a", newline="") as f:
         w = csv.writer(f)
         if new:
-            w.writerow(["time", "login_s", "dashboard_s", "error"])
-        w.writerow([now, r["login"] and round(r["login"], 2),
-                    r["dashboard"] and round(r["dashboard"], 2), r["error"] or ""])
+            w.writerow(["time", "login_s", "dashboard_s", "taskboard_s", "error"])
+        w.writerow([now, rnd(r["login"]), rnd(r["dashboard"]), rnd(r["taskboard"]), r["error"] or ""])
 
 
 def main() -> None:
@@ -162,18 +175,22 @@ def main() -> None:
     log_csv(now, r)
 
     fmt = lambda s: "-" if s is None else f"{s:.1f}s"
-    total = (r["login"] or 0) + (r["dashboard"] or 0)
+    parts = [("Login", r["login"]), ("Dashboard", r["dashboard"])]
+    if TASK_URL and TASK_SEL:
+        parts.append(("Taskboard", r["taskboard"]))
+
     if r["error"]:
         icon, problem = "🔴", True
-    elif (r["login"] or 0) > SLOW or (r["dashboard"] or 0) > SLOW:
+    elif any((v or 0) > SLOW for _, v in parts):
         icon, problem = "🟠", True
     else:
         icon, problem = "✅", False
 
-    msg = (f"{icon} Login: {fmt(r['login'])} | Dashboard: {fmt(r['dashboard'])}"
-           f" | Total: {total:.1f}s | {now}")
+    lines = [f"{icon} ATOM check | {now}"]
+    lines += [f"{name}: {fmt(v)}" + (" ⚠️" if v is not None and v > SLOW else "") for name, v in parts]
     if r["error"]:
-        msg += f"\n{r['error']}"
+        lines.append(r["error"])
+    msg = "\n".join(lines)
 
     print(msg)
     if problem or not ALERT_ONLY:
