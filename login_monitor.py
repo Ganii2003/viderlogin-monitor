@@ -41,7 +41,7 @@ SCHEDULE (every 10 min, Linux cron):
 import csv
 import os
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -64,7 +64,11 @@ def env(key, default=None):
     # Treat empty values (e.g. an unset GitHub secret) as missing.
     return os.environ.get(key) or default
 
-APP_URL = env("APP_URL")
+APP_URL = (env("APP_URL") or "").strip()
+if APP_URL and "://" not in APP_URL:      # allow "atom.vider.in" without https://
+    APP_URL = "https://" + APP_URL
+if APP_URL and urlparse(APP_URL).path in ("", "/"):   # bare domain -> its login page
+    APP_URL = APP_URL.rstrip("/") + env("LOGIN_PATH", "/login")
 APP_USER = env("APP_USER")
 APP_PASS = env("APP_PASS")
 USER_SEL = env("USER_SELECTOR", "input[type=email], input[name=username], input[name=email]")
