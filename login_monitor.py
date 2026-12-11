@@ -140,6 +140,36 @@ def _debug(page, label: str) -> None:
         pass
 
 
+def _dismiss_popups_until(page, target, timeout_s: float = 60) -> None:
+    """Close promo pop-ups (Escape / close buttons, never 'Request') until target is visible."""
+    close = page.locator(
+        '[aria-label*="close" i], [aria-label*="dismiss" i], button:has-text("×"), '
+        'button:has-text("✕"), button:has-text("Close"), button:has-text("Maybe later"), '
+        'button:has-text("Skip"), button:has-text("Not now"), button:has-text("Later"), '
+        '.MuiDialog-root button:has(svg[data-testid="CloseIcon"]), [data-testid="CloseIcon"]'
+    )
+    end = time.time() + timeout_s
+    while time.time() < end:
+        try:
+            if target.is_visible():
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            page.keyboard.press("Escape")
+            for i in range(min(close.count(), 5)):
+                el = close.nth(i)
+                txt = (el.inner_text(timeout=500) or "").lower()
+                if el.is_visible() and "request" not in txt:
+                    el.click(timeout=1000)
+                    print("closed a pop-up")
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+        page.wait_for_timeout(1000)
+    target.wait_for(state="visible", timeout=1000)  # raises a clear timeout
+
+
 def measure() -> dict:
     r = {"login": None, "dashboard": None, "taskboard": None, "connect": None, "errors": []}
     with sync_playwright() as p:
@@ -181,7 +211,7 @@ def measure() -> dict:
                 try:
                     page.goto(urljoin(APP_URL, CONNECT_PAGE), timeout=TIMEOUT_MS, wait_until="domcontentloaded")
                     btn = page.locator(CONNECT_BTN).first
-                    btn.wait_for(state="visible", timeout=TIMEOUT_MS)
+                    _dismiss_popups_until(page, btn)
                     t3 = time.perf_counter()
                     with context.expect_page(timeout=TIMEOUT_MS) as new_tab:
                         btn.click()
@@ -192,6 +222,13 @@ def measure() -> dict:
                     r["errors"].append("Vider Connect " + _err(e))
                     for pg in context.pages[1:] or [page]:
                         _debug(pg, "connect")
+                    try:
+                        print("DEBUG connect buttons:", page.evaluate(
+                            "[...document.querySelectorAll('button,[role=button],a')]"
+                            ".filter(e=>e.offsetParent).map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,40))"
+                            ".filter(Boolean).slice(-25)"))
+                    except Exception:  # noqa: BLE001
+                        pass
         finally:
             browser.close()
     return r
