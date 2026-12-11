@@ -194,6 +194,12 @@ def measure() -> dict:
                 r["login"] = t1 - t0
                 page.wait_for_selector(DASH_SEL, state="visible", timeout=TIMEOUT_MS)
                 r["dashboard"] = time.perf_counter() - t1
+                try:  # show which account is being used (partly hidden)
+                    u = APP_USER or ""
+                    print(f"INFO login email: {u[:7]}...{u[-10:]} | greeting:",
+                          page.locator(DASH_SEL).first.inner_text(timeout=2000)[:60])
+                except Exception:  # noqa: BLE001
+                    pass
             except Exception as e:  # noqa: BLE001
                 r["errors"].append("Login/Dashboard " + _err(e))
                 _debug(page, "login")
