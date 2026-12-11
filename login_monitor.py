@@ -209,7 +209,13 @@ def measure() -> dict:
             # 3) Vider Connect: click "Launch Vider Connect", time the new tab
             if CONNECT_ON:
                 try:
-                    page.goto(urljoin(APP_URL, CONNECT_PAGE), timeout=TIMEOUT_MS, wait_until="domcontentloaded")
+                    # Go back to ATOM home, then click "Vider Connect" in the menu (like a user)
+                    page.goto(urljoin(APP_URL, env("HOME_PAGE", "/home")), timeout=TIMEOUT_MS, wait_until="domcontentloaded")
+                    page.wait_for_selector(DASH_SEL, state="visible", timeout=TIMEOUT_MS)
+                    menu = page.locator(f'a[href="{CONNECT_PAGE}"], a:has-text("Vider Connect")').first
+                    menu.wait_for(state="visible", timeout=TIMEOUT_MS)
+                    menu.click()
+                    page.wait_for_url(f"**{CONNECT_PAGE}*", timeout=TIMEOUT_MS)
                     btn = page.locator(CONNECT_BTN).first
                     _dismiss_popups_until(page, btn)
                     t3 = time.perf_counter()
