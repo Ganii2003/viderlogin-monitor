@@ -73,6 +73,11 @@ BTN_SEL = env("LOGIN_BTN_SELECTOR", "button[type=submit]")
 DASH_SEL = env("DASHBOARD_SELECTOR", "main")
 TASK_URL = env("TASKBOARD_URL")            # full URL or path, e.g. /tasks
 TASK_SEL = env("TASKBOARD_SELECTOR")       # element visible once the taskboard has loaded
+# Vider Connect: open this ATOM page, click the launch button, time the new tab
+CONNECT_ON = env("CHECK_CONNECT", "1") == "1"
+CONNECT_PAGE = env("CONNECT_PAGE", "/vider-connect/chats")
+CONNECT_BTN = env("CONNECT_BUTTON", 'button:has-text("Launch Vider Connect")')
+CONNECT_SEL = env("CONNECT_SELECTOR", '#new-message-btn, h2:has-text("Inbox")')
 TG_TOKEN = env("TG_BOT_TOKEN")
 TG_CHAT = env("TG_CHAT_ID")
 SLOW = float(env("SLOW_THRESHOLD", "5"))
@@ -121,47 +126,75 @@ def notify(text: str) -> None:
         raise SystemExit("No message sent: set WA_PHONE + WA_APIKEY and/or TG_BOT_TOKEN + TG_CHAT_ID")
 
 
+def _err(e: Exception) -> str:
+    if isinstance(e, PWTimeout):
+        return "Timeout: " + str(e).splitlines()[0][:120]
+    return f"{type(e).__name__}: {(str(e).splitlines() or [''])[0][:120]}"
+
+
+def _debug(page, label: str) -> None:
+    try:
+        print(f"DEBUG {label} url:", page.url.split("?")[0])
+        print(f"DEBUG {label} text:", page.inner_text("body")[:600].replace("\n", " | "))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def measure() -> dict:
-    result = {"login": None, "dashboard": None, "taskboard": None, "error": None}
+    r = {"login": None, "dashboard": None, "taskboard": None, "connect": None, "errors": []}
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        page = browser.new_context().new_page()
+        context = browser.new_context()
+        page = context.new_page()
         try:
-            page.goto(APP_URL, timeout=TIMEOUT_MS, wait_until="domcontentloaded")
-            page.fill(USER_SEL, APP_USER)
-            page.fill(PASS_SEL, APP_PASS)
-            login_url = page.url
+            # 1) Login + dashboard (everything else depends on this)
+            try:
+                page.goto(APP_URL, timeout=TIMEOUT_MS, wait_until="domcontentloaded")
+                page.fill(USER_SEL, APP_USER)
+                page.fill(PASS_SEL, APP_PASS)
+                login_url = page.url
+                t0 = time.perf_counter()
+                page.click(BTN_SEL)
+                page.wait_for_url(lambda u: u != login_url, timeout=TIMEOUT_MS)
+                t1 = time.perf_counter()
+                r["login"] = t1 - t0
+                page.wait_for_selector(DASH_SEL, state="visible", timeout=TIMEOUT_MS)
+                r["dashboard"] = time.perf_counter() - t1
+            except Exception as e:  # noqa: BLE001
+                r["errors"].append("Login/Dashboard " + _err(e))
+                _debug(page, "login")
+                return r
 
-            t0 = time.perf_counter()
-            page.click(BTN_SEL)
-            # Login is "done" when we navigate away from the login page.
-            page.wait_for_url(lambda u: u != login_url, timeout=TIMEOUT_MS)
-            t1 = time.perf_counter()
-            result["login"] = t1 - t0
-
-            # Dashboard is "loaded" when the key element is visible.
-            page.wait_for_selector(DASH_SEL, state="visible", timeout=TIMEOUT_MS)
-            result["dashboard"] = time.perf_counter() - t1
-
-            # Taskboard: open it and wait for its key element.
+            # 2) Taskboard
             if TASK_URL and TASK_SEL:
-                url = urljoin(APP_URL, TASK_URL)
-                t2 = time.perf_counter()
-                page.goto(url, timeout=TIMEOUT_MS, wait_until="commit")
-                page.wait_for_selector(TASK_SEL, state="visible", timeout=TIMEOUT_MS)
-                result["taskboard"] = time.perf_counter() - t2
-        except PWTimeout as e:
-            result["error"] = "Timeout: " + str(e).splitlines()[0][:150]
-            try:  # debug info for the GitHub log
-                print("DEBUG url:", page.url)
-                print("DEBUG text:", page.inner_text("body")[:600].replace("\n", " | "))
-            except Exception:  # noqa: BLE001
-                pass
-        except Exception as e:  # noqa: BLE001
-            result["error"] = f"{type(e).__name__}: {str(e)[:150]}"
+                try:
+                    t2 = time.perf_counter()
+                    page.goto(urljoin(APP_URL, TASK_URL), timeout=TIMEOUT_MS, wait_until="commit")
+                    page.wait_for_selector(TASK_SEL, state="visible", timeout=TIMEOUT_MS)
+                    r["taskboard"] = time.perf_counter() - t2
+                except Exception as e:  # noqa: BLE001
+                    r["errors"].append("Taskboard " + _err(e))
+                    _debug(page, "taskboard")
+
+            # 3) Vider Connect: click "Launch Vider Connect", time the new tab
+            if CONNECT_ON:
+                try:
+                    page.goto(urljoin(APP_URL, CONNECT_PAGE), timeout=TIMEOUT_MS, wait_until="domcontentloaded")
+                    btn = page.locator(CONNECT_BTN).first
+                    btn.wait_for(state="visible", timeout=TIMEOUT_MS)
+                    t3 = time.perf_counter()
+                    with context.expect_page(timeout=TIMEOUT_MS) as new_tab:
+                        btn.click()
+                    connect = new_tab.value
+                    connect.wait_for_selector(CONNECT_SEL, state="visible", timeout=TIMEOUT_MS)
+                    r["connect"] = time.perf_counter() - t3
+                except Exception as e:  # noqa: BLE001
+                    r["errors"].append("Vider Connect " + _err(e))
+                    for pg in context.pages[1:] or [page]:
+                        _debug(pg, "connect")
         finally:
             browser.close()
-    return result
+    return r
 
 
 def log_csv(now: str, r: dict) -> None:
@@ -170,8 +203,9 @@ def log_csv(now: str, r: dict) -> None:
     with open("monitor_results.csv", "a", newline="") as f:
         w = csv.writer(f)
         if new:
-            w.writerow(["time", "login_s", "dashboard_s", "taskboard_s", "error"])
-        w.writerow([now, rnd(r["login"]), rnd(r["dashboard"]), rnd(r["taskboard"]), r["error"] or ""])
+            w.writerow(["time", "login_s", "dashboard_s", "taskboard_s", "connect_s", "errors"])
+        w.writerow([now, rnd(r["login"]), rnd(r["dashboard"]), rnd(r["taskboard"]),
+                    rnd(r["connect"]), " ; ".join(r["errors"])])
 
 
 def main() -> None:
@@ -183,8 +217,10 @@ def main() -> None:
     parts = [("Login", r["login"]), ("Dashboard", r["dashboard"])]
     if TASK_URL and TASK_SEL:
         parts.append(("Taskboard", r["taskboard"]))
+    if CONNECT_ON:
+        parts.append(("Vider Connect", r["connect"]))
 
-    if r["error"]:
+    if r["errors"]:
         icon, problem = "🔴", True
     elif any((v or 0) > SLOW for _, v in parts):
         icon, problem = "🟠", True
@@ -193,8 +229,7 @@ def main() -> None:
 
     lines = [f"{icon} ATOM check | {now}"]
     lines += [f"{name}: {fmt(v)}" + (" ⚠️" if v is not None and v > SLOW else "") for name, v in parts]
-    if r["error"]:
-        lines.append(r["error"])
+    lines += r["errors"]
     msg = "\n".join(lines)
 
     print(msg)
