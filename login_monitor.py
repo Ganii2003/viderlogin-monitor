@@ -97,7 +97,9 @@ WA_APIKEY = env("WA_APIKEY")    # apikey received from the CallMeBot WhatsApp bo
 def send_telegram(text: str) -> None:
     # TG_CHAT_ID may hold several chats separated by commas (e.g. you + a group)
     failed = []
-    for chat in [c.strip() for c in (TG_CHAT or "").split(",") if c.strip()]:
+    chats = [c.strip() for c in (TG_CHAT or "").split(",") if c.strip()]
+    print(f"INFO sending to {len(chats)} Telegram chat(s):", ", ".join(c[:5] + "…" for c in chats))
+    for chat in chats:
         try:
             r = requests.post(
                 f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
