@@ -95,12 +95,20 @@ WA_APIKEY = env("WA_APIKEY")    # apikey received from the CallMeBot WhatsApp bo
 
 
 def send_telegram(text: str) -> None:
-    r = requests.post(
-        f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-        json={"chat_id": TG_CHAT, "text": text},
-        timeout=20,
-    )
-    r.raise_for_status()
+    # TG_CHAT_ID may hold several chats separated by commas (e.g. you + a group)
+    failed = []
+    for chat in [c.strip() for c in (TG_CHAT or "").split(",") if c.strip()]:
+        try:
+            r = requests.post(
+                f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                json={"chat_id": chat, "text": text},
+                timeout=20,
+            )
+            r.raise_for_status()
+        except Exception as e:  # noqa: BLE001
+            failed.append(f"{chat[:4]}…: {e}")
+    if failed:
+        raise RuntimeError("; ".join(failed))
 
 
 def send_whatsapp(text: str) -> None:
