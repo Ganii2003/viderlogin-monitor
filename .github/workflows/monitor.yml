@@ -14,7 +14,7 @@ concurrency:
 
 permissions:
   actions: write
-  contents: read
+  contents: write   # only for the monthly keep-alive commit
 
 jobs:
   check:
@@ -56,6 +56,24 @@ jobs:
             sleep $(( NEXT - NOW ))
             python login_monitor.py || echo "check failed"
           done
+
+      # GitHub switches off workflows in repos with no changes for 60 days.
+      # Once the last commit is 30+ days old, write a tiny file to keep it active.
+      - name: Keep repository active
+        if: always()
+        continue-on-error: true
+        run: |
+          LAST=$(git log -1 --format=%ct)
+          AGE_DAYS=$(( ( $(date +%s) - LAST ) / 86400 ))
+          echo "Last change was $AGE_DAYS days ago"
+          if [ "$AGE_DAYS" -ge 30 ]; then
+            git config user.name "atom-monitor"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            date -u +"%Y-%m-%d %H:%M UTC" > .keepalive
+            git add .keepalive
+            git commit -m "Keep-alive (monitor still running)"
+            git push
+          fi
 
       - name: Start the next round
         if: always()
